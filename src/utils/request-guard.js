@@ -158,10 +158,14 @@ export function createRequestGuard({ getConfig, logger, isProtected = isAdminPat
 
         const cfg = getConfig ? getConfig() : {};
         const appUrlHost = getAppUrlHostname();
+        const renderHost = process.env.RENDER_EXTERNAL_HOSTNAME
+            ? process.env.RENDER_EXTERNAL_HOSTNAME.trim().toLowerCase()
+            : null;
         const allowedHosts = [
             ...toList(cfg.allowedHosts),
             ...toList(process.env.ALLOWED_HOSTS),
-            ...(appUrlHost ? [appUrlHost] : [])
+            ...(appUrlHost ? [appUrlHost] : []),
+            ...(renderHost ? [renderHost] : [])
         ];
         const allowedOrigins = [...toList(cfg.corsOrigins), ...toList(process.env.CORS_ORIGINS)];
         const hostHeader = req.headers.host;
