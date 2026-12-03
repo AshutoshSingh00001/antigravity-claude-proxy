@@ -1005,10 +1005,6 @@ app.post('/v1/messages', async (req, res) => {
             accountManager.resetAllRateLimits();
         }
 
-        const modelId = backend === 'agy'
-            ? requestedModel
-            : await resolvePoolModel(requestedModel, { tools, tool_choice });
-
 
         if (!messages || !Array.isArray(messages)) {
             return res.status(400).json({
