@@ -233,12 +233,24 @@ export function parseError(error) {
     let statusCode = 500;
     let errorMessage = error.message;
 
+
+    if (
+        error.message.includes('WAF_CONTENT_FILTER:') ||
+        error.message.includes('ACCOUNT_TOS_BANNED:') ||
+        error.message.includes('ACCOUNT_BANNED:')
+    ) {
+        errorType = 'invalid_request_error';
+        statusCode = 400; // Stop client/gateway retries; checked first so numeric substrings in elapsedMs cannot match 401/429
+        errorMessage = error.message;
+    } else if (error.message.startsWith('Network error:')) {
+
     if (error.anthropic) {
         // The agy backend says itself what the client should see.
         return { ...error.anthropic, errorMessage };
     }
 
     if (error.message.startsWith('Network error:')) {
+
         // Couldn't reach Google at all (#384). Not a quota problem, so don't say it is.
         errorType = 'api_error';
         statusCode = 503;
@@ -404,6 +416,16 @@ app.get('/health', async (req, res) => {
                         models: formattedQuotas
                     };
                 } catch (error) {
+                    if (error?.message?.startsWith('ACCOUNT_BANNED:')) {
+                        const banReason = 'Account banned — Gemini disabled for Terms of Service violation';
+                        accountManager.markInvalid(account.email, banReason);
+                        return {
+                            ...baseInfo,
+                            status: 'banned',
+                            error: banReason,
+                            models: {}
+                        };
+                    }
                     return {
                         ...baseInfo,
                         status: 'error',
@@ -923,9 +945,70 @@ app.post('/v1/messages', async (req, res) => {
             requestedModel = targetModel;
         }
 
+
+        const { account: validationAccount } = accountManager.selectAccount();
+        let validationToken = null;
+        let validationProjectId = null;
+        let availableModels = null;
+        if (validationAccount) {
+            validationToken = await accountManager.getTokenForAccount(validationAccount);
+            validationProjectId = validationAccount.subscription?.projectId || null;
+            availableModels = await getAvailableModelIds(validationToken, validationProjectId);
+        }
+
+        // Resolve client aliases (claude-sonnet-5, claude-opus-5-5[1m], ...) and
+        // retired ids against the models the account offers right now, falling
+        // back to the static table only when the live list is unavailable.
+        const resolved = resolveModelAlias(requestedModel, availableModels, BUILTIN_MODEL_MAPPINGS);
+        if (resolved.model !== requestedModel) {
+            const how = resolved.source === 'live' ? 'live catalog' : resolved.source === 'static' ? 'built-in table' : 'exact';
+            logger.info(`[Server] Resolved model ${requestedModel} -> ${resolved.model} (${how})`);
+            requestedModel = resolved.model;
+        }
+
+        // Google Search grounding only works on Gemini models: a request that
+        // only asks for a web search (Claude Code's WebSearch tool) runs on a
+        // Gemini model when another model was picked.
+        const searchModel = routeWebSearchModel(requestedModel, { tools, tool_choice }, availableModels);
+        if (searchModel !== requestedModel) {
+            logger.info(`[Server] Web search request: running on ${searchModel} instead of ${requestedModel}`);
+            requestedModel = searchModel;
+        }
+
+        const modelId = requestedModel;
+
+        if (validationAccount) {
+            // The validation cache holds one account's model list, and tiers differ:
+            // a model any account offers is valid, and routing then picks an
+            // account that has it (#420).
+            let valid;
+            try {
+                valid = accountManager.anyAccountOffers(modelId)
+                    || await isValidModel(modelId, validationToken, validationProjectId);
+            } catch (valErr) {
+                if (valErr?.message?.startsWith('ACCOUNT_BANNED:')) {
+                    accountManager.markInvalid(validationAccount.email, 'Account banned — Gemini disabled for Terms of Service violation');
+                    throw new Error(`ACCOUNT_TOS_BANNED: Account ${validationAccount.email} disabled by upstream ToS enforcement. Aborted without account rotation to protect pool.`);
+                }
+                throw valErr;
+            }
+
+            if (!valid) {
+                throw new Error(`invalid_request_error: Invalid model: ${modelId}. Use /v1/models to see available models.`);
+            }
+        }
+
+        // Optimistic Retry: If ALL accounts are rate-limited for this model, reset them to force a fresh check.
+        // If we have some available accounts, we try them first.
+        if (accountManager.isAllRateLimited(modelId)) {
+            logger.warn(`[Server] All accounts rate-limited for ${modelId}. Resetting state for optimistic retry.`);
+            accountManager.resetAllRateLimits();
+        }
+
         const modelId = backend === 'agy'
             ? requestedModel
             : await resolvePoolModel(requestedModel, { tools, tool_choice });
+
 
         if (!messages || !Array.isArray(messages)) {
             return res.status(400).json({
