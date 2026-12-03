@@ -11,6 +11,7 @@
  * that cause native module incompatibility.
  */
 
+import { existsSync } from 'fs';
 import { createRequire } from 'module';
 import { ANTIGRAVITY_DB_PATH } from '../constants.js';
 import { isModuleVersionError, attemptAutoRebuild, clearRequireCache } from '../utils/native-module-helper.js';
@@ -89,6 +90,15 @@ export function loadDatabaseModule() {
  * @throws {Error} If database doesn't exist, query fails, or no auth status found
  */
 export function getAuthStatus(dbPath = ANTIGRAVITY_DB_PATH) {
+    if (!existsSync(dbPath)) {
+        const err = new Error(
+            `Database not found at ${dbPath}. ` +
+            'Make sure Antigravity is installed and you are logged in.'
+        );
+        err.code = 'SQLITE_CANTOPEN';
+        throw err;
+    }
+
     const Db = loadDatabaseModule();
     let db;
     try {
@@ -119,10 +129,12 @@ export function getAuthStatus(dbPath = ANTIGRAVITY_DB_PATH) {
     } catch (error) {
         // Enhance error messages for common issues
         if (error.code === 'SQLITE_CANTOPEN') {
-            throw new Error(
+            const err = new Error(
                 `Database not found at ${dbPath}. ` +
                 'Make sure Antigravity is installed and you are logged in.'
             );
+            err.code = 'SQLITE_CANTOPEN';
+            throw err;
         }
         // Re-throw with context if not already our error
         if (error.message.includes('No auth status') || error.message.includes('missing apiKey')) {
@@ -147,6 +159,9 @@ export function getAuthStatus(dbPath = ANTIGRAVITY_DB_PATH) {
  * @returns {boolean} True if database exists and can be opened
  */
 export function isDatabaseAccessible(dbPath = ANTIGRAVITY_DB_PATH) {
+    if (!existsSync(dbPath)) {
+        return false;
+    }
     let db;
     try {
         const Db = loadDatabaseModule();

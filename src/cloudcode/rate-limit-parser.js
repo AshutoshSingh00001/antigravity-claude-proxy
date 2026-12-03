@@ -130,7 +130,7 @@ export function parseResetTime(responseOrError, errorText = '') {
 
         // Try to extract duration like "1h23m45s" or "23m45s" or "45s"
         if (!resetMs) {
-            const durationMatch = msg.match(/(\d+)h(\d+)m(\d+)s|(\d+)m(\d+)s|(\d+)s/i);
+            const durationMatch = msg.match(/\b(?:(\d+)h(\d+)m(\d+)s|(\d+)m(\d+)s|(\d+)s)\b/i);
             if (durationMatch) {
                 if (durationMatch[1]) {
                     const hours = parseInt(durationMatch[1], 10);
@@ -203,15 +203,8 @@ export function parseRateLimitReason(errorText, status) {
 
     const lower = (errorText || '').toLowerCase();
 
-    // Check for quota exhaustion (daily/hourly limits)
-    if (lower.includes('quota_exhausted') ||
-        lower.includes('quotaresetdelay') ||
-        lower.includes('quotaresettimestamp') ||
-        lower.includes('resource_exhausted') ||
-        lower.includes('daily limit') ||
-        lower.includes('quota exceeded')) {
-        return 'QUOTA_EXHAUSTED';
-    }
+    // Check specific reasons FIRST because Google 429 responses include generic
+    // "status": "RESOURCE_EXHAUSTED" even for transient capacity or per-minute limits.
 
     // Check for model capacity issues (temporary, retry quickly)
     if (lower.includes('model_capacity_exhausted') ||
@@ -227,6 +220,16 @@ export function parseRateLimitReason(errorText, status) {
         lower.includes('too many requests') ||
         lower.includes('throttl')) {
         return 'RATE_LIMIT_EXCEEDED';
+    }
+
+    // Check for explicit quota exhaustion (daily/hourly limits) or generic RESOURCE_EXHAUSTED fallback
+    if (lower.includes('quota_exhausted') ||
+        lower.includes('quotaresetdelay') ||
+        lower.includes('quotaresettimestamp') ||
+        lower.includes('daily limit') ||
+        lower.includes('quota exceeded') ||
+        lower.includes('resource_exhausted')) {
+        return 'QUOTA_EXHAUSTED';
     }
 
     // Check for server errors

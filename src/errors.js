@@ -220,6 +220,8 @@ export function isRateLimitError(error) {
     return msg.includes('429') ||
         msg.includes('resource_exhausted') ||
         msg.includes('quota_exhausted') ||
+        msg.includes('capacity_exhausted') ||
+        msg.includes('rate_limit') ||
         msg.includes('rate limit');
 }
 

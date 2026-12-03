@@ -141,6 +141,9 @@ export async function fetchAvailableModels(token, projectId = null) {
 
             return await response.json();
         } catch (error) {
+            if (error?.message?.startsWith('ACCOUNT_BANNED:')) {
+                throw error;
+            }
             logger.warn(`[CloudCode] fetchAvailableModels failed at ${endpoint}:`, error.message);
         }
     }
@@ -393,6 +396,9 @@ export async function getAvailableModelIds(token, projectId = null) {
     try {
         await populateModelCache(token, projectId);
     } catch (error) {
+        if (error?.message?.startsWith('ACCOUNT_BANNED:')) {
+            throw error;
+        }
         logger.debug(`[CloudCode] Could not load available models: ${error.message}`);
     }
     return new Set([...modelCache.validModels].filter(id => !isDisabledPlaceholder(id)));

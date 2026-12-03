@@ -219,8 +219,11 @@ export async function* sendMessageStream(anthropicRequest, accountManager, fallb
                                     // Don't increment endpointIndex - retry same endpoint
                                     continue;
                                 }
-                                // Max capacity retries exceeded - treat as quota exhaustion
-                                logger.warn(`[CloudCode] Max capacity retries (${MAX_CAPACITY_RETRIES}) exceeded, switching account`);
+                                // Max capacity retries exceeded - mark capacity backoff and switch account
+                                const capacityBackoffMs = calculateSmartBackoff(errorText, resetMs, consecutiveFailures);
+                                logger.warn(`[CloudCode] Max capacity retries (${MAX_CAPACITY_RETRIES}) exceeded, switching account (${formatDuration(capacityBackoffMs)} cooldown)`);
+                                accountManager.markRateLimited(account.email, capacityBackoffMs, model);
+                                throw new Error(`CAPACITY_EXHAUSTED: ${errorText}`);
                             }
 
                             // Get rate limit backoff with exponential backoff and state reset
@@ -259,10 +262,11 @@ export async function* sendMessageStream(anthropicRequest, accountManager, fallb
                                 // Don't increment endpointIndex - retry same endpoint
                                 continue;
                             } else if (smartBackoffMs > DEFAULT_COOLDOWN_MS) {
-                                // Long-term quota exhaustion (> 10s) - wait SWITCH_ACCOUNT_DELAY_MS then switch
+                                // Long-term quota exhaustion (> 10s) - mark rate-limited immediately so concurrent
+                                // requests do not keep hitting this account during SWITCH_ACCOUNT_DELAY_MS
+                                accountManager.markRateLimited(account.email, smartBackoffMs, model);
                                 logger.info(`[CloudCode] Quota exhausted for ${account.email} (${formatDuration(smartBackoffMs)}), switching account after ${formatDuration(SWITCH_ACCOUNT_DELAY_MS)} delay...`);
                                 await sleep(SWITCH_ACCOUNT_DELAY_MS, signal);
-                                accountManager.markRateLimited(account.email, smartBackoffMs, model);
                                 throw new Error(`QUOTA_EXHAUSTED: ${errorText}`);
                             } else {
                                 // Short-term rate limit but not first attempt - use exponential backoff delay

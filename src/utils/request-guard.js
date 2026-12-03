@@ -136,6 +136,15 @@ export function toList(value) {
     return [];
 }
 
+function getAppUrlHostname() {
+    if (!process.env.APP_URL) return null;
+    try {
+        return new URL(process.env.APP_URL).hostname.toLowerCase();
+    } catch {
+        return null;
+    }
+}
+
 /**
  * Express middleware enforcing the three checks above.
  * @param {Object} options
@@ -148,7 +157,12 @@ export function createRequestGuard({ getConfig, logger, isProtected = isAdminPat
         if (!isProtected(req.path)) return next();
 
         const cfg = getConfig ? getConfig() : {};
-        const allowedHosts = [...toList(cfg.allowedHosts), ...toList(process.env.ALLOWED_HOSTS)];
+        const appUrlHost = getAppUrlHostname();
+        const allowedHosts = [
+            ...toList(cfg.allowedHosts),
+            ...toList(process.env.ALLOWED_HOSTS),
+            ...(appUrlHost ? [appUrlHost] : [])
+        ];
         const allowedOrigins = [...toList(cfg.corsOrigins), ...toList(process.env.CORS_ORIGINS)];
         const hostHeader = req.headers.host;
 
@@ -169,7 +183,8 @@ export function createRequestGuard({ getConfig, logger, isProtected = isAdminPat
             });
         }
 
-        if (!cfg.webuiPassword && !isLoopbackAddress(req.socket?.remoteAddress)) {
+        const isHostedAppHost = Boolean(appUrlHost && process.env.K_SERVICE && parsedHost.hostname === appUrlHost);
+        if (!cfg.webuiPassword && !isLoopbackAddress(req.socket?.remoteAddress) && !isHostedAppHost) {
             logger?.warn?.(`[Security] Blocked remote ${req.method} ${req.path} from ${req.socket?.remoteAddress}: no WebUI password set`);
             return res.status(403).json({
                 status: 'error',

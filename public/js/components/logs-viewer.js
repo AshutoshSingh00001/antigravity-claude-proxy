@@ -8,6 +8,8 @@ window.Components.logsViewer = () => ({
     logs: [],
     isAutoScroll: true,
     eventSource: null,
+    reconnectTimer: null,
+    hasLoadedHistory: false,
     searchQuery: '',
     filters: {
         INFO: true,
@@ -64,16 +66,41 @@ window.Components.logsViewer = () => ({
         this.$watch('filters', () => { if(this.isAutoScroll) this.$nextTick(() => this.scrollToBottom()) });
     },
 
+    destroy() {
+        if (this.reconnectTimer) {
+            clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = null;
+        }
+        if (this.eventSource) {
+            this.eventSource.close();
+            this.eventSource = null;
+        }
+    },
+
     startLogStream() {
-        if (this.eventSource) this.eventSource.close();
+        if (this.reconnectTimer) {
+            clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = null;
+        }
+        if (this.eventSource) {
+            this.eventSource.close();
+            this.eventSource = null;
+        }
 
         const password = Alpine.store('global').webuiPassword;
-        const url = password
-            ? `/api/logs/stream?history=true&password=${encodeURIComponent(password)}`
-            : '/api/logs/stream?history=true';
+        const includeHistory = !this.hasLoadedHistory;
+        const params = new URLSearchParams();
+        if (includeHistory) params.set('history', 'true');
+        if (password) params.set('password', password);
+        const qs = params.toString();
+        const url = qs ? `/api/logs/stream?${qs}` : '/api/logs/stream';
 
-        this.eventSource = new EventSource(url);
-        this.eventSource.onmessage = (event) => {
+        const es = new EventSource(url);
+        this.eventSource = es;
+        es.onopen = () => {
+            this.hasLoadedHistory = true;
+        };
+        es.onmessage = (event) => {
             try {
                 const log = JSON.parse(event.data);
                 this.logs.push(log);
@@ -92,9 +119,15 @@ window.Components.logsViewer = () => ({
             }
         };
 
-        this.eventSource.onerror = () => {
+        es.onerror = () => {
+            if (this.eventSource !== es) return;
+            es.close();
+            this.eventSource = null;
             if (window.UILogger) window.UILogger.debug('Log stream disconnected, reconnecting...');
-            setTimeout(() => this.startLogStream(), 3000);
+            this.reconnectTimer = setTimeout(() => {
+                this.reconnectTimer = null;
+                this.startLogStream();
+            }, 3000);
         };
     },
 
